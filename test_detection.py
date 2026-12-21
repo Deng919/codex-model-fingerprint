@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import cockpit_runner as runner
+from fingerprint_panel import confidence_text
 
 
 class DetectionTest(unittest.TestCase):
@@ -60,6 +61,49 @@ class DetectionTest(unittest.TestCase):
                 [self.first],
             )
 
+
+    def test_one_probe_remains_visible_when_the_next_round_cannot_start(self):
+        calls = []
+        reports = []
+        randomizer = random.Random(71)
+
+        def artifact(_batch, _item, expected):
+            numbers = [
+                randomizer.randint(1, 175) if index % 2 == 0 else randomizer.randint(181, 355)
+                for index in range(expected)
+            ]
+            return runner.ProbeReply(text=", ".join(map(str, numbers)), expected_count=expected)
+
+        class OneRound:
+            def sample(_self, _selected, _model, _prompt):
+                calls.append(1)
+                if len(calls) > 1:
+                    raise runner.CockpitError("未能打开下一轮。")
+                return "batch", "completed", {
+                    "items": [{"status": "completed", "accountId": "first", "id": "first"}]
+                }
+
+        with patch.object(runner, "Desktop", OneRound), patch.object(runner, "_artifact", artifact):
+            runner.run_detection(
+                [self.first], "gpt-6.3-astra", Event(), lambda note, rows: reports.append((note, rows))
+            )
+
+        self.assertEqual(len(calls), 2)
+        status, outcomes = reports[-1]
+        self.assertIn("已保留已收集样本", status)
+        row = outcomes[self.first.id]
+        self.assertEqual(row.successful, 1)
+        self.assertTrue(row.candidate)
+        self.assertEqual(row.status, "仅候选排名")
+        self.assertIsNone(row.confidence)
+        self.assertEqual(confidence_text(row), "仅排名")
+        self.assertIn("1/3", row.detail)
+
+    def test_confidence_labels_keep_ranking_distinct_from_calibration(self):
+        self.assertEqual(confidence_text(runner.ResultRow(3, "已评分", "GPT", 0.98)), "98.00%")
+        self.assertEqual(confidence_text(runner.ResultRow(3, "仅候选排名", "GPT")), "未校准")
+        self.assertEqual(confidence_text(runner.ResultRow(0, "模型不支持")), "未评分")
+        self.assertEqual(confidence_text(runner.ResultRow(0, "正在检测 1/3")), "采样中")
 
 if __name__ == "__main__":
     unittest.main()

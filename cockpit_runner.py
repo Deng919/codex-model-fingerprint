@@ -3,7 +3,7 @@
 from collections.abc import Callable
 import ctypes
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import os
 from pathlib import Path
@@ -16,7 +16,9 @@ from threading import Event
 from comtypes import COMError
 import uiautomation as uia
 
+from mcp.server.mcpserver.exceptions import ToolError
 from server import ProbeReply, generate_fingerprint_challenges, load_reference, score_model_fingerprint
+from vendor.lmfpd import LmfpdError
 
 INSTALL = Path(os.environ["LOCALAPPDATA"]) / "Cockpit Tools"
 DATA = Path(os.environ.get("COCKPIT_TOOLS_DATA_DIR") or Path.home() / ".cockpit_tools") / "codex_pelican"
@@ -26,6 +28,8 @@ SETUP = ("账号测智", "Account tests")
 RESULT = ("测试结果", "Test results")
 DISMISS = ("彻底关闭", "Close task")
 CONFIRM_DISMISS = ("彻底关闭本次测试？", "Close this test?")
+CLOSE = ("关闭", "Close")
+NEW_TEST = ("新建测试", "New test")
 START = ("开始测试", "Start test")
 PROMPT = ("提示词", "Prompt")
 MODEL = ("模型", "AI model")
@@ -61,6 +65,7 @@ class ResultRow:
     status: str
     candidate: str = ""
     confidence: float | None = None
+    detail: str = ""
 
 
 def accounts() -> list[Account]:
@@ -290,36 +295,69 @@ class Desktop:
     def _dialog(self, names):
         return _find(self.window, "WindowControl", names)
 
+    def _ready_form(self):
+        form = self._dialog(SETUP)
+        if form and _find(form, "EditControl", PROMPT):
+            return form
+        return None
+
+    def _layout(self):
+        form = self._ready_form()
+        if form is not None:
+            return "form", form
+        results = self._dialog(RESULT)
+        if results is not None:
+            return "results", results
+        container = self._dialog(SETUP)
+        if container is not None:
+            new = _find(container, "ButtonControl", NEW_TEST)
+            if new is not None and new.IsEnabled:
+                return "new", new
+            return None
+        button = _find(self.window, "ButtonControl", SETUP)
+        if button is not None and button.IsEnabled:
+            return "open", button
+        sidebar = _find(self.window, "ButtonControl", ("Codex",))
+        return ("navigate", sidebar) if sidebar is not None and sidebar.IsEnabled else None
+
+    def _close_results(self, result):
+        dismiss = _find(result, "ButtonControl", DISMISS)
+        if dismiss is None:
+            _invoke(_find(result, "ButtonControl", CLOSE))
+        else:
+            _invoke(dismiss)
+            confirm = _wait(lambda: self._dialog(CONFIRM_DISMISS), 8, "未显示关闭已完成批次的确认。")
+            if _is_running():
+                raise CockpitError("Cockpit 已开始另一个测试。")
+            _invoke(_find(confirm, "ButtonControl", DISMISS))
+        _wait(lambda: not self._dialog(RESULT), 10, "未能退出已完成的批次。")
+
     def setup(self):
         if _is_running():
             raise CockpitError("Cockpit 正在执行另一个测试。请等它完成后再检测。")
-        visible = self._dialog(SETUP)
-        if visible and _find(visible, "EditControl", PROMPT):
-            return visible
-        finished = self._dialog(RESULT)
-        if finished:
-            if _is_running():
-                raise CockpitError("Cockpit 正在执行另一个测试。")
-            _invoke(_find(finished, "ButtonControl", DISMISS))
-            confirm = _wait(lambda: self._dialog(CONFIRM_DISMISS), 5, "Cockpit 未显示结果关闭确认。")
-            if _is_running():
-                raise CockpitError("Cockpit 正在执行另一个测试。")
-            _invoke(_find(confirm, "ButtonControl", DISMISS))
-            _wait(lambda: not self._dialog(RESULT), 5, "Cockpit 未关闭已完成的结果窗口。")
-        opener = _find(self.window, "ButtonControl", SETUP)
-        if opener is None:
-            _invoke(_find(self.window, "ButtonControl", ("Codex",)))
-            opener = _wait(
-                lambda: _find(self.window, "ButtonControl", SETUP),
-                8,
+        window = _window()
+        if window is None:
+            subprocess.Popen([str(APP)], creationflags=subprocess.CREATE_NO_WINDOW)
+            window = _wait(_window, 12, "请打开 Cockpit 主窗口，再运行检测。")
+        self.window = window
+
+        action, control = _wait(self._layout, 12, "没有找到 Cockpit 测试入口。")
+        if action == "results":
+            self._close_results(control)
+            action, control = _wait(self._layout, 12, "关闭结果后没有找到新建测试入口。")
+        if action == "navigate":
+            _invoke(control)
+            action, control = _wait(
+                lambda: layout if (layout := self._layout()) and layout[0] != "navigate" else None,
+                12,
                 "Cockpit 的 Codex 页没有显示账号测智入口。",
             )
-        _invoke(opener)
-        return _wait(
-            lambda: self._dialog(SETUP),
-            8,
-            "Cockpit 没有打开测试表单。",
-        )
+        if action == "form":
+            return control
+        if action not in {"open", "new"}:
+            raise CockpitError("无法打开新的 Cockpit 测试表单。")
+        _invoke(control)
+        return _wait(self._ready_form, 12, "Cockpit 没有显示新测试的输入框。")
 
     def prepare(self, selected: list[Account], model: str, prompt: str):
         form = self.setup()
@@ -351,6 +389,27 @@ class Desktop:
         return _wait(finished, 940, "等待 Cockpit 测试超时。未自动重发请求。")
 
 
+def _result(replies: list[ProbeReply], failure: str = "") -> ResultRow:
+    if not replies:
+        return ResultRow(0, failure or "等待样本", detail="当前没有有效的数字序列。")
+    try:
+        score = score_model_fingerprint(replies)
+    except (ToolError, LmfpdError):
+        return ResultRow(0, "样本无法评分", detail="数字回复无法形成独立、可比较的样本。")
+    used = score["used_replies"]
+    candidate = (score["candidate_name"] or "") if score["candidate"] else ""
+    confidence = score["probability"]
+    if confidence is not None:
+        return ResultRow(used, "已评分", candidate, confidence, "置信度仅在当前参考库的候选模型之间计算。")
+    if score["status"] == "partial":
+        return ResultRow(used, "仅候选排名", candidate, detail=f"有 {used}/3 个有效样本，凑齐 3 个才显示置信度。")
+    if score["status"] == "not_model":
+        return ResultRow(used, "序列形态异常", detail="数字序列未通过形态检查，无法可靠给出排名。")
+    if candidate:
+        return ResultRow(used, "仅候选排名", candidate, detail="参考库未提供可用的置信度校准。")
+    return ResultRow(used, "样本不足", detail=f"收到 {len(replies)} 份回复，其中 {used}/3 份满足评分条件。")
+
+
 def run_detection(
     selected: list[Account],
     model: str,
@@ -359,27 +418,32 @@ def run_detection(
 ):
     load_reference()
     samples: dict[str, list[ProbeReply]] = {account.id: [] for account in selected}
-    rejected: dict[str, str] = {}
+    rejected: set[str] = set()
     last_error: dict[str, str] = {}
-    outcomes = {}
+    outcomes: dict[str, ResultRow] = {}
     interruption = ""
     challenges = generate_fingerprint_challenges(3)["challenges"]
     with uia.UIAutomationInitializerInThread():
         if stop.is_set():
+            progress("已停止，未发送检测请求", {})
             return
         cockpit = Desktop()
         for number, challenge in enumerate(challenges, 1):
             pending = [account for account in selected if account.id not in rejected]
             if not pending or stop.is_set():
                 break
+            running = outcomes.copy()
             for account in pending:
-                outcomes[account.id] = ResultRow(len(samples[account.id]), f"第 {number}/3 题")
-            progress(f"第 {number}/3 题 · {len(pending)} 个账号", outcomes.copy())
+                current = outcomes.get(account.id, ResultRow(0, "等待样本"))
+                running[account.id] = replace(current, status=f"正在检测 {number}/3")
+            progress(f"第 {number}/3 题 · {len(pending)} 个账号", running)
+
             try:
                 batch_id, _, batch = cockpit.sample(pending, model, challenge["prompt"])
             except (CockpitError, COMError) as error:
                 interruption = str(error) if isinstance(error, CockpitError) else "暂时无法访问 Cockpit 窗口。"
                 break
+
             for item in batch["items"]:
                 aid = item["accountId"]
                 if item["status"] == "completed":
@@ -388,28 +452,19 @@ def run_detection(
                     except (OSError, KeyError, ValueError, CockpitError):
                         last_error[aid] = "无法读取有效原文"
                 else:
-                    label = _rejection(item.get("error") or "")
-                    last_error[aid] = label
-                    if label in {"模型不支持", "授权或访问失败"}:
-                        rejected[aid] = label
+                    last_error[aid] = _rejection(item.get("error") or "")
+                    if last_error[aid] in {"模型不支持", "授权或访问失败"}:
+                        rejected.add(aid)
+                outcomes[aid] = _result(samples[aid], last_error.get(aid, ""))
+            progress(f"第 {number}/3 题已收集", outcomes.copy())
 
     for account in selected:
-        replies = samples[account.id]
-        if not replies:
-            outcomes[account.id] = ResultRow(0, last_error.get(account.id, "检测中止" if interruption else "未检测"))
-            continue
-        try:
-            score = score_model_fingerprint(replies)
-        except Exception:
-            outcomes[account.id] = ResultRow(0, "样本无法评分")
-            continue
-        used = score["used_replies"]
-        label = {"scored": "已评分", "partial": "仅候选排名", "not_model": "序列形态异常"}.get(
-            score["status"], "样本不足"
-        )
-        outcomes[account.id] = ResultRow(used, label, score["candidate_name"] or "", score["probability"])
+        if account.id not in outcomes:
+            state = last_error.get(account.id, "检测中止" if interruption else "未检测")
+            outcomes[account.id] = _result([], state)
+
     if interruption:
-        message = f"检测中止。{interruption}"
+        message = f"检测中止，已保留已收集样本。{interruption}"
     else:
         message = "已停止后续题目并整理结果" if stop.is_set() else "检测完成"
     progress(message, outcomes)

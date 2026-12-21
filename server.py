@@ -20,7 +20,7 @@ DETECTOR_SHA256 = "fcb574e118f6ed1a5d60594284125d9fa9c69ff1dc286b7b94fd7bf162646
 server = MCPServer(
     "cockpit-model-fingerprint",
     title="模型指纹检测",
-    version="0.2.0",
+    version="0.2.1",
     instructions="本地运行 lm-detector。先生成挑战，再将目标模型的独立回答与对应 expected_count 交给评分工具。",
 )
 read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
