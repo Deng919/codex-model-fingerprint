@@ -18,7 +18,7 @@ async def verify():
             assert initialized.server_info.name == "cockpit-model-fingerprint", initialized
             listed = await client.list_tools()
             assert {tool.name for tool in listed.tools} == {
-                "generate_fingerprint_challenges", "score_model_fingerprint"
+                "generate_fingerprint_challenges", "score_model_fingerprint", "open_fingerprint_panel"
             }
             challenge = await client.call_tool("generate_fingerprint_challenges")
             assert not challenge.is_error, challenge
@@ -41,7 +41,7 @@ async def verify():
                 scored = response.structured_content
                 assert scored["used_replies"] == count and scored["top_candidates"], scored
                 assert (scored["probability"] is None) == (count == 1), scored
-                assert scored["reference_sha256"].startswith("a55d4bb275b09b63")
+                assert scored["reference_sha256"].startswith("fcb574e118f6ed1a")
 
             insufficient = await client.call_tool(
                 "score_model_fingerprint", {"replies": [{"text": "42", "expected_count": 300}]}
