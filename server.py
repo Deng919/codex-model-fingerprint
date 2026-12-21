@@ -3,9 +3,13 @@
 import hashlib
 import subprocess
 import sys
+import time
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Annotated, Any
+from uuid import uuid4
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -20,8 +24,11 @@ DETECTOR_SHA256 = "fcb574e118f6ed1a5d60594284125d9fa9c69ff1dc286b7b94fd7bf162646
 server = MCPServer(
     "cockpit-model-fingerprint",
     title="模型指纹检测",
-    version="0.2.1",
-    instructions="本地运行 lm-detector。先生成挑战，再将目标模型的独立回答与对应 expected_count 交给评分工具。",
+    version="0.3.0",
+    instructions=(
+        "本地运行 lm-detector。检测当前对话所用模型时，直接调用 detect_current_chat_model，"
+        "由当前助手在同一对话内完成三轮采样。检测其他目标的独立回答时，使用生成题目与离线评分工具。"
+    ),
 )
 read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 
@@ -75,6 +82,114 @@ def score_model_fingerprint(
         "interpretation": "候选排序只覆盖参考库。置信度表示库内匹配，无法独立认证模型身份。",
     }
 
+
+CURRENT_CHAT_ROUNDS = 3
+CURRENT_CHAT_TTL = 600
+MAX_CURRENT_CHAT_RUNS = 12
+CURRENT_CHAT_SAMPLE_INSTRUCTIONS = (
+    "在同一个当前对话中，由正在回答的助手直接生成本题的数字串。"
+    "逐位选择，不参照前几题的数字，也不把题目交给代码、其他工具、其他模型或子代理。"
+    "直接用本工具提交本题的 reply；不要先向用户发送数字串。"
+    "工具返回下一题时继续，直到返回 completed，再向用户汇报候选模型和有效样本数。"
+)
+
+
+@dataclass
+class CurrentChatRun:
+    challenges: list[lmfpd.Challenge]
+    expires_at: float
+    replies: list[ProbeReply] = field(default_factory=list)
+    result: dict[str, Any] | None = None
+
+
+current_chat_runs: dict[str, CurrentChatRun] = {}
+current_chat_lock = Lock()
+
+
+def _current_chat_step(run_id: str, run: CurrentChatRun) -> dict[str, Any]:
+    if run.result is not None:
+        return run.result
+    index = len(run.replies)
+    challenge = run.challenges[index]
+    return {
+        "status": "awaiting_sample",
+        "scope": "same_conversation",
+        "round": index + 1,
+        "total_rounds": len(run.challenges),
+        "run_id": run_id,
+        "probe_id": challenge["id"],
+        "prompt": challenge["prompt"],
+        "expected_count": challenge["expected_count"],
+        "instructions": CURRENT_CHAT_SAMPLE_INSTRUCTIONS,
+        "next_tool": "detect_current_chat_model",
+    }
+
+
+@server.tool(title="检测当前对话的模型指纹", annotations=read_only, structured_output=True)
+def detect_current_chat_model(
+    run_id: Annotated[str | None, Field(max_length=40, description="工具返回的 run_id，首次省略")] = None,
+    probe_id: Annotated[str | None, Field(max_length=80, description="工具返回的本题 probe_id，首次省略")] = None,
+    reply: Annotated[str | None, Field(max_length=16_384, description="直接在当前对话生成的数字序列，首次省略")] = None,
+) -> dict[str, Any]:
+    """测当前正在回答这条对话的模型。首次空参调用。每次收到题目后，由本对话的助手亲自选数，把数字串与返回的 run_id、probe_id 交回同一工具，自动完成三题。"""
+    with current_chat_lock:
+        now = time.monotonic()
+        for expired in [key for key, run in current_chat_runs.items() if run.expires_at <= now]:
+            del current_chat_runs[expired]
+
+        if run_id is None and probe_id is None and reply is None:
+            if len(current_chat_runs) >= MAX_CURRENT_CHAT_RUNS:
+                completed = next((key for key, run in current_chat_runs.items() if run.result is not None), None)
+                if completed is None:
+                    raise ToolError("当前有多组尚未完成的对话检测，请结束已有检测后重试。")
+                del current_chat_runs[completed]
+            run_id = uuid4().hex
+            run = CurrentChatRun(lmfpd.generate_challenges(CURRENT_CHAT_ROUNDS), now + CURRENT_CHAT_TTL)
+            current_chat_runs[run_id] = run
+            return _current_chat_step(run_id, run)
+
+        if not run_id or not probe_id or reply is None or not reply.strip():
+            raise ToolError("请一起提交本轮的 run_id、probe_id 和在当前对话生成的数字串。")
+
+        run = current_chat_runs.get(run_id)
+        if run is None:
+            raise ToolError("这次检测已过期或工具进程已重连。请在这条对话里重新开始。")
+
+        text = reply.strip()
+        index = len(run.replies)
+        issued = run.challenges[:index]
+        for previous, saved in zip(issued, run.replies, strict=True):
+            if previous["id"] == probe_id:
+                if saved.text == text:
+                    return _current_chat_step(run_id, run)
+                raise ToolError("这道题已经提交。请继续工具返回的当前题目。")
+        if index >= len(run.challenges) or run.challenges[index]["id"] != probe_id:
+            raise ToolError("probe_id 与这次检测的当前题目不符。")
+        if any(saved.text == text for saved in run.replies):
+            raise ToolError("这段数字串已用于上一题。请在当前对话为本题直接生成一份新样本。")
+
+        sample = ProbeReply(text=text, expected_count=run.challenges[index]["expected_count"])
+        if index + 1 == len(run.challenges):
+            score = score_model_fingerprint([*run.replies, sample])
+            run.result = {
+                "status": "completed",
+                "scope": "same_conversation",
+                "candidate": score["candidate"],
+                "candidate_name": score["candidate_name"] if score["candidate"] else None,
+                "ranking_status": score["status"],
+                "used_replies": score["used_replies"],
+                "submitted_replies": len(run.challenges),
+                "diagnostics": score["diagnostics"],
+                "top_candidates": [
+                    {"model": row["model"], "display_name": row["display_name"]}
+                    for row in score["top_candidates"]
+                ],
+                "reference_built_at": score["reference_built_at"],
+                "interpretation": "候选依据当前对话里的数字样本。样本共享对话上下文，因此只报告匹配排名。",
+            }
+        run.replies.append(sample)
+        run.expires_at = now + CURRENT_CHAT_TTL
+        return _current_chat_step(run_id, run)
 
 @server.tool(title="打开一键指纹检测")
 def open_fingerprint_panel() -> dict[str, str]:

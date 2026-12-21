@@ -2,6 +2,14 @@
 
 Windows 独立面板，使用 Cockpit Tools 已登录的 Codex 账号发出 lm-detector 指纹题。面板收集回答并在本机评分。
 
+## 在当前 Codex 对话中测
+
+在已启用 `cockpit-model-fingerprint` 的 Codex 对话里说「检测当前对话用的模型」。客户端调用 `detect_current_chat_model`，由同一个对话依次产生三题样本，自动提交并显示最匹配的候选。以 ChatGPT 登录或配置 API 登录时，采样都由发起检测的当前对话承担。检测启动后保持该对话的模型和提供方选择。
+
+每题会用一个临时题号关联到同一次检测。共享上下文的样本用于库内排序，结果包含候选和有效样本数。通过独立账号请求采集对应数量有效回复时，可在下面的一键面板中查看校准置信度。
+
+若已运行的客户端还显示旧工具列表，重连 MCP 服务再发起检测。
+
 ## 一键检测
 
 1. 双击本目录的 [Open-Fingerprint-Panel.cmd](Open-Fingerprint-Panel.cmd)。也可在已启用 `cockpit-model-fingerprint` 的客户端调用 `open_fingerprint_panel`。

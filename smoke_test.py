@@ -18,7 +18,7 @@ async def verify():
             assert initialized.server_info.name == "cockpit-model-fingerprint", initialized
             listed = await client.list_tools()
             assert {tool.name for tool in listed.tools} == {
-                "generate_fingerprint_challenges", "score_model_fingerprint", "open_fingerprint_panel"
+                "generate_fingerprint_challenges", "score_model_fingerprint", "open_fingerprint_panel", "detect_current_chat_model"
             }
             challenge = await client.call_tool("generate_fingerprint_challenges")
             assert not challenge.is_error, challenge
@@ -53,7 +53,54 @@ async def verify():
             repeated = await client.call_tool("score_model_fingerprint", {"replies": [replies[0]] * 3})
             assert repeated.is_error, repeated
 
-    print("PASS: MCP handshake, tools, challenge generation, 1/3-reply scoring, short and duplicate input")
+
+            current_tool = "detect_current_chat_model"
+            started = await client.call_tool(current_tool)
+            other_started = await client.call_tool(current_tool)
+            assert not started.is_error and not other_started.is_error
+            step = started.structured_content
+            other = other_started.structured_content
+            assert step["scope"] == "same_conversation"
+            assert step["status"] == "awaiting_sample" and step["round"] == 1
+            assert step["run_id"] != other["run_id"]
+
+            crossed = await client.call_tool(current_tool, {
+                "run_id": step["run_id"], "probe_id": other["probe_id"], "reply": replies[0]["text"]
+            })
+            assert crossed.is_error, crossed
+
+            for round_number in range(1, 4):
+                assert step["round"] == round_number
+                expected = step["expected_count"]
+                text = ", ".join(
+                    str(randomizer.randint(1, 175) if index % 2 == 0 else randomizer.randint(181, 355))
+                    for index in range(expected)
+                )
+                input_ = {"run_id": step["run_id"], "probe_id": step["probe_id"], "reply": text}
+                outcome = await client.call_tool(current_tool, input_)
+                assert not outcome.is_error, outcome
+                next_step = outcome.structured_content
+                # Retransmission must not skip a sample or run scoring twice.
+                repeated_step = await client.call_tool(current_tool, input_)
+                assert not repeated_step.is_error and repeated_step.structured_content == next_step
+                step = next_step
+
+            assert step["status"] == "completed" and step["scope"] == "same_conversation"
+            assert step["used_replies"] == 3 and step["candidate"] and step["top_candidates"], step
+            assert "probability" not in step
+            assert all("probability" not in row for row in step["top_candidates"])
+
+            step = other
+            for tiny in ("12", "34", "56"):
+                outcome = await client.call_tool(current_tool, {
+                    "run_id": other["run_id"], "probe_id": step["probe_id"], "reply": tiny,
+                })
+                assert not outcome.is_error, outcome
+                step = outcome.structured_content
+            assert step["status"] == "completed" and step["ranking_status"] == "unscorable", step
+            assert step["used_replies"] == 0 and step["candidate"] is None
+
+    print("PASS: MCP handshake; offline scoring; same-dialogue 3-step chain, state isolation, replay and insufficient samples")
 
 
 if __name__ == "__main__":
