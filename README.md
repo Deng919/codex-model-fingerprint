@@ -32,4 +32,4 @@ Windows 独立面板，使用 Cockpit Tools 已登录的 Codex 账号发出 lm-d
 
 ## 参考库
 
-固定使用 [lm-detector 2026-12-18 参考库](https://lm.ikale.io/data/bundle.json)。该快照包含 84 项，其中包括 `gpt-6.3-astra` 和 `gpt-5.6-luna`。加载前校验探测二进制文件的 SHA-256。评分器来自 [cpr-jzjc v2.2.1 指定的 lm-detector 提交](https://github.com/Ikaleio/dubias/tree/70159b7536a2ceb55c478c8c9472da81d3627e59/sdk/python)。[SDK 许可](plugins/current_chat_fingerprint/runtime/vendor/lmfpd/LICENSE) · [参考数据许可](plugins/current_chat_fingerprint/runtime/reference/LICENSE) · [项目记忆](MEMORY.md)
+独立 Codex 插件每次检测前检查上游并缓存校验通过的数据。同一轮固定使用开始时选定的版本。Cockpit 面板和兼容 MCP 使用内置的 [lm-detector 2026-12-18 参考库](https://lm.ikale.io/data/bundle.json)。该快照包含 84 项，其中包括 `gpt-6.3-astra` 和 `gpt-5.6-luna`。加载前校验探测二进制文件的 SHA-256。评分器来自 [cpr-jzjc v2.2.1 指定的 lm-detector 提交](https://github.com/Ikaleio/dubias/tree/70159b7536a2ceb55c478c8c9472da81d3627e59/sdk/python)。[SDK 许可](plugins/current_chat_fingerprint/runtime/vendor/lmfpd/LICENSE) · [参考数据许可](plugins/current_chat_fingerprint/runtime/reference/LICENSE) · [项目记忆](MEMORY.md)

@@ -23,3 +23,7 @@
 2026-12-21，新增独立插件 `current-chat-fingerprint@model-fingerprint-local`。插件清单、MCP 服务及触发技能位于 `plugins/current_chat_fingerprint`，仓库插件库位于 `.agents/plugins/marketplace.json`。评分代码、参考库和第三方 SDK 汇入插件包内的 `runtime/`，原 Cockpit 入口作为兼容调用方。独立 Python 环境位于 `D:\Dev\current-chat-fingerprint-runtime`。现有 Codex 配置通过本地插件库安装并启用了插件。
 
 本轮用实际 Codex 插件列表和 app-server 验证其技能可发现、独立 MCP 可以初始化且只暴露当前对话检测工具。已从安装缓存完成合成样本的三轮评分，原 Cockpit MCP 和面板现有回归也通过。
+
+2026-12-23，独立插件 v0.2.0 在每次开始检测时检查上游清单，验证 SHA-256 与格式后原子写入缓存。本机缓存路径为 D:\Cache\current-chat-fingerprint\reference。每次检测固定一份参考库，联网或兼容性失败时按有效缓存、内置快照的优先级回退。评分结果记录版本和回退说明。Cockpit 兼容入口继续用内置库。
+
+实测下载上游 2026-12-22 快照。回归覆盖无变化复用、哈希不匹配、超时回退和并发轮次版本固定。
