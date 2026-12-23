@@ -4,16 +4,16 @@ import ctypes
 from ctypes import wintypes
 from dataclasses import replace
 import json
-from pathlib import Path
 import queue
 from threading import Event, Thread
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 from cockpit_runner import Account, CockpitError, ResultRow, accounts, run_detection
+from server import REFERENCE
 
 DEFAULT_MODEL = "gpt-6.3-astra"
-BANK = Path(__file__).resolve().parent / "reference" / "unified_bank.json"
+BANK = REFERENCE / "unified_bank.json"
 PAGE = "#f1f5f7"
 SURFACE = "#ffffff"
 TEXT = "#182b35"

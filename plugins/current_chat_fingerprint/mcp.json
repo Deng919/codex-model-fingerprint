@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "current-chat-fingerprint": {
+      "type": "stdio",
+      "command": "python",
+      "args": [
+        "-X",
+        "utf8",
+        "./launch.py"
+      ],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}

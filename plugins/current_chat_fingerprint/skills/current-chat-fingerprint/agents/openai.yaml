@@ -1,0 +1,4 @@
+interface:
+  display_name: "当前会话模型指纹"
+  short_description: "在原会话内采样并给出模型候选和有效样本数"
+  default_prompt: "用 $current-chat-fingerprint 检测这条会话正在使用的模型。"

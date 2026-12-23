@@ -17,8 +17,7 @@ from comtypes import COMError
 import uiautomation as uia
 
 from mcp.server.mcpserver.exceptions import ToolError
-from server import ProbeReply, generate_fingerprint_challenges, load_reference, score_model_fingerprint
-from vendor.lmfpd import LmfpdError
+from server import LmfpdError, ProbeReply, generate_fingerprint_challenges, load_reference, score_model_fingerprint
 
 INSTALL = Path(os.environ["LOCALAPPDATA"]) / "Cockpit Tools"
 DATA = Path(os.environ.get("COCKPIT_TOOLS_DATA_DIR") or Path.home() / ".cockpit_tools") / "codex_pelican"

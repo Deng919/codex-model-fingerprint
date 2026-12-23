@@ -19,3 +19,7 @@
 2026-12-21，v0.3.0 新增 `detect_current_chat_model`。通过同一 Codex 对话中的三次工具续答采集数字序列，复用该对话选择的模型和提供方。服务端在内存中记录随机检测号与题号，校验轮次、隔离并发检测、接受相同参数的重传。会话采样共享上下文，只给库内候选排名和样本诊断；账号面板的独立样本评分继续使用原有校准。已有 Codex MCP 配置登记并启用原入口，新增工具随 MCP 服务进程启动发现。
 
 本轮使用合成样本经真实 MCP stdio 验证完整三轮、错配题号、重复传输和样本不足。账号面板的已有回归通过。
+
+2026-12-21，新增独立插件 `current-chat-fingerprint@model-fingerprint-local`。插件清单、MCP 服务及触发技能位于 `plugins/current_chat_fingerprint`，仓库插件库位于 `.agents/plugins/marketplace.json`。评分代码、参考库和第三方 SDK 汇入插件包内的 `runtime/`，原 Cockpit 入口作为兼容调用方。独立 Python 环境位于 `D:\Dev\current-chat-fingerprint-runtime`。现有 Codex 配置通过本地插件库安装并启用了插件。
+
+本轮用实际 Codex 插件列表和 app-server 验证其技能可发现、独立 MCP 可以初始化且只暴露当前对话检测工具。已从安装缓存完成合成样本的三轮评分，原 Cockpit MCP 和面板现有回归也通过。

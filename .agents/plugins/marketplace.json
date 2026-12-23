@@ -1,0 +1,20 @@
+{
+  "name": "model-fingerprint-local",
+  "interface": {
+    "displayName": "模型指纹工具"
+  },
+  "plugins": [
+    {
+      "name": "current-chat-fingerprint",
+      "source": {
+        "source": "local",
+        "path": "./plugins/current_chat_fingerprint"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

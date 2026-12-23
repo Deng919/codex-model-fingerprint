@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "current-chat-fingerprint",
+  "version": "0.1.0",
+  "description": "在当前 Codex 会话中采集并评分模型指纹。",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "当前会话模型指纹",
+        "shortDescription": "在这条 Codex 会话里直接检测模型指纹",
+        "category": "Productivity",
+        "capabilities": [
+          "Read"
+        ],
+        "defaultPrompt": [
+          "检测当前会话正在使用的模型指纹。"
+        ],
+        "brandColor": "#11685d"
+      }
+    }
+  }
+}
