@@ -106,6 +106,7 @@ class CurrentChatRun:
     challenges: list[lmfpd.Challenge]
     expires_at: float
     reference: Reference
+    session: dict[str, str | None] | None = None
     replies: list[ProbeReply] = field(default_factory=list)
     result: dict[str, Any] | None = None
 
@@ -133,8 +134,13 @@ def _current_chat_step(run_id: str, run: CurrentChatRun) -> dict[str, Any]:
 class CurrentChatDetector:
     """Keep one immutable reference selection per in-memory probe run."""
 
-    def __init__(self, select_reference: Callable[[], Reference] = bundled_reference):
+    def __init__(
+        self,
+        select_reference: Callable[[], Reference] = bundled_reference,
+        session_details: Callable[[str | None], dict[str, str | None]] | None = None,
+    ):
         self._select_reference = select_reference
+        self._session_details = session_details
         self._runs: dict[str, CurrentChatRun] = {}
         self._lock = Lock()
 
@@ -143,10 +149,14 @@ class CurrentChatDetector:
         run_id: Annotated[str | None, Field(max_length=40, description="工具返回的 run_id，首次省略")] = None,
         probe_id: Annotated[str | None, Field(max_length=80, description="工具返回的本题 probe_id，首次省略")] = None,
         reply: Annotated[str | None, Field(max_length=16_384, description="直接在当前对话生成的数字序列，首次省略")] = None,
+        thread_id: Annotated[str | None, Field(max_length=36, description="可选，当前 Codex 执行环境的 CODEX_THREAD_ID；仅首次提交")] = None,
     ) -> dict[str, Any]:
         """测当前正在回答这条对话的模型。首次空参调用。每次收到题目后，由本对话的助手亲自选数，把数字串与返回的 run_id、probe_id 交回同一工具，自动完成三题。"""
         start = run_id is None and probe_id is None and reply is None
+        if thread_id and not start:
+            raise ToolError('thread_id 仅在启动检测时接收。')
         reference = self._select_reference() if start else None
+        session = self._session_details(thread_id) if start and self._session_details else None
         with self._lock:
             now = time.monotonic()
             for expired in [key for key, run in self._runs.items() if run.expires_at <= now]:
@@ -159,7 +169,7 @@ class CurrentChatDetector:
                         raise ToolError("当前有多组尚未完成的对话检测，请结束已有检测后重试。")
                     del self._runs[completed]
                 run_id = uuid4().hex
-                run = CurrentChatRun(lmfpd.generate_challenges(CURRENT_CHAT_ROUNDS), now + CURRENT_CHAT_TTL, reference)
+                run = CurrentChatRun(lmfpd.generate_challenges(CURRENT_CHAT_ROUNDS), now + CURRENT_CHAT_TTL, reference, session)
                 self._runs[run_id] = run
                 return _current_chat_step(run_id, run)
 
@@ -200,6 +210,7 @@ class CurrentChatDetector:
                         for row in score["top_candidates"]
                     ],
                     **run.reference.metadata(),
+                    **({"session": run.session} if run.session is not None else {}),
                     "interpretation": "候选依据当前对话里的数字样本。样本共享对话上下文，因此只报告匹配排名。",
                 }
             run.replies.append(sample)
