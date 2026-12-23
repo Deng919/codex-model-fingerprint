@@ -1,58 +1,35 @@
-"""Run protocol checks against the same stdio entry point Cockpit registers."""
+"""Verify the standalone plugin through its declared stdio MCP entry point."""
 
 import asyncio
+import json
+from pathlib import Path
 import random
 import sys
-from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
 async def verify():
-    app = Path(__file__).with_name("server.py")
-    parameters = StdioServerParameters(command=sys.executable, args=["-X", "utf8", str(app)])
+    root = Path(__file__).resolve().parents[1]
+    marketplace = json.loads((root / ".agents/plugins/marketplace.json").read_bytes())
+    (entry,) = marketplace["plugins"]
+    package = root / entry["source"]["path"]
+    manifest = json.loads((package / "plugin.json").read_bytes())
+    assert manifest["name"] == entry["name"] == "current-chat-fingerprint"
+    assert (package / "skills/current-chat-fingerprint/SKILL.md").is_file()
+
+    config = json.loads((package / "mcp.json").read_bytes())["mcpServers"][entry["name"]]
+    assert config["type"] == "stdio" and config["cwd"] == "${PLUGIN_ROOT}"
+    parameters = StdioServerParameters(command=sys.executable, args=config["args"], cwd=str(package))
+    randomizer = random.Random(92133)
     async with stdio_client(parameters) as (reader, writer):
         async with ClientSession(reader, writer) as client:
             initialized = await client.initialize()
-            assert initialized.server_info.name == "cockpit-model-fingerprint", initialized
+            assert initialized.server_info.name == manifest["name"], initialized
+            assert initialized.server_info.version == manifest["version"], initialized
             listed = await client.list_tools()
-            assert {tool.name for tool in listed.tools} == {
-                "generate_fingerprint_challenges", "score_model_fingerprint", "open_fingerprint_panel", "detect_current_chat_model"
-            }
-            challenge = await client.call_tool("generate_fingerprint_challenges")
-            assert not challenge.is_error, challenge
-            triples = challenge.structured_content["challenges"]
-            assert len(triples) == 3
-            assert all(item["prompt"] and item["expected_count"] > 0 for item in triples)
-
-            randomizer = random.Random(92133)
-            replies = []
-            for _ in range(3):
-                digits = [
-                    randomizer.randint(1, 175) if index % 2 == 0 else randomizer.randint(181, 355)
-                    for index in range(300)
-                ]
-                replies.append({"text": ", ".join(map(str, digits)), "expected_count": 300})
-
-            for count in (1, 3):
-                response = await client.call_tool("score_model_fingerprint", {"replies": replies[:count]})
-                assert not response.is_error, response
-                scored = response.structured_content
-                assert scored["used_replies"] == count and scored["top_candidates"], scored
-                assert (scored["probability"] is None) == (count == 1), scored
-                assert scored["reference_sha256"].startswith("fcb574e118f6ed1a")
-
-            insufficient = await client.call_tool(
-                "score_model_fingerprint", {"replies": [{"text": "42", "expected_count": 300}]}
-            )
-            assert not insufficient.is_error, insufficient
-            assert insufficient.structured_content["status"] == "unscorable"
-            assert not insufficient.structured_content["top_candidates"]
-
-            repeated = await client.call_tool("score_model_fingerprint", {"replies": [replies[0]] * 3})
-            assert repeated.is_error, repeated
-
+            assert {tool.name for tool in listed.tools} == {"detect_current_chat_model"}
 
             current_tool = "detect_current_chat_model"
             started = await client.call_tool(current_tool)
@@ -63,14 +40,16 @@ async def verify():
             assert step["scope"] == "same_conversation"
             assert step["status"] == "awaiting_sample" and step["round"] == 1
             assert step["run_id"] != other["run_id"]
+            reference_sha256 = step["reference_sha256"]
 
             crossed = await client.call_tool(current_tool, {
-                "run_id": step["run_id"], "probe_id": other["probe_id"], "reply": replies[0]["text"]
+                "run_id": step["run_id"], "probe_id": other["probe_id"], "reply": "13, 22"
             })
             assert crossed.is_error, crossed
 
             for round_number in range(1, 4):
                 assert step["round"] == round_number
+                assert step["reference_sha256"] == reference_sha256
                 expected = step["expected_count"]
                 text = ", ".join(
                     str(randomizer.randint(1, 175) if index % 2 == 0 else randomizer.randint(181, 355))
@@ -86,6 +65,8 @@ async def verify():
                 step = next_step
 
             assert step["status"] == "completed" and step["scope"] == "same_conversation"
+            assert step["reference_sha256"] == reference_sha256
+            assert "session" in step
             assert step["used_replies"] == 3 and step["candidate"] and step["top_candidates"], step
             assert "probability" not in step
             assert all("probability" not in row for row in step["top_candidates"])
@@ -100,7 +81,7 @@ async def verify():
             assert step["status"] == "completed" and step["ranking_status"] == "unscorable", step
             assert step["used_replies"] == 0 and step["candidate"] is None
 
-    print("PASS: MCP handshake; offline scoring; same-dialogue 3-step chain, state isolation, replay and insufficient samples")
+    print("PASS: standalone marketplace, plugin manifest, MCP discovery, and three-round scoring")
 
 
 if __name__ == "__main__":

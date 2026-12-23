@@ -1,33 +1,14 @@
 # 项目记忆
 
-2026-12-21，首版 v0.1.0。
+## 当前入口
 
-- 入口是 `server.py`，经 stdio 暴露生成数字挑战和本地评分两个工具。用户要求从 Cockpit Tools 管理插件，保留原有应用工作流。
-- 指纹库来自 CPR cpr-jzjc v2.2.1。Python SDK 取自 CPR 清单标明的同一上游提交。供应商代码只有挑战模板的资源定位适配了本地包路径。
-- Cockpit Tools 1.6.3 已通过「MCP 管理 → 添加服务 → 保存到库」登记 `cockpit-model-fingerprint`，启用范围由客户端选择决定。当前条目显示 0 个平台。默认 Codex 配置的操作前后哈希一致。
-- 已验证参考库 SHA-256、真实 stdio 握手、两个工具、单样本排序、三样本置信度、短样本和重复回答。初版样本为测试代码合成的数据。
-- 账户自动探测、定时任务、音频检测和自动分组不属于此实现。工具校准结果只覆盖参考库中的模型。
+默认分支 `codex/standalone-plugin` 提供独立 Codex 插件。仓库入口是 `.agents/plugins/marketplace.json`，插件包在 `plugins/current_chat_fingerprint/`。安装标识为 `current-chat-fingerprint@model-fingerprint-local`，包版本为 `0.3.0`。原 Cockpit 面板、兼容 MCP 和它们的历史验证记录在 [Cockpit 兼容分支](https://github.com/Deng919/codex-model-fingerprint/tree/codex/cockpit-model-fingerprint)。
 
-2026-12-21，完成首次真实请求验证。Cockpit 测智向可选账号发送原始数字挑战，插件通过 stdio 对返回样本完成三样本评分。对不支持请求模型的情况保留请求失败记录。此次验证仅使用现有测智与评分入口。
+- `launch.py` 准备 Python 环境并启动 stdio MCP。`mcp_server.py` 暴露 `detect_current_chat_model`。三道题由当前 Codex 会话回答，排名和有效样本数基于参考库。
+- 每次检测前检查上游，经 SHA-256 与格式校验后缓存。一次检测固定使用一版。更新失败时回退到有效缓存或内置库。
+- 根据精确线程 ID 读取会话请求模型和提供方。ChatGPT 登录摘要仅在宿主确认活跃会话后展示脱敏邮箱。API 提供方背后的账号无法确认时标为未知。
+- 本机独立版源码位于 `D:\Dev\codex-model-fingerprint`，运行环境位于 `D:\Dev\current-chat-fingerprint-runtime`，参考库缓存位于 `D:\Cache\current-chat-fingerprint\reference`。已安装插件使用 Codex 管理的缓存。
 
+## 本轮验证
 
-2026-12-21，v0.2.0 增加 Windows 一键面板。固定库更新到 2026-12-18 快照，收录 `gpt-6.3-astra`，并设为面板默认模型。面板读取 Cockpit CLI 列出的账号，使用原应用的无障碍控件提交独立指纹题，在本地以只读方式检查任务归属和原始输出。MCP 增加 `open_fingerprint_panel`，现有生成与评分工具继续可用。
-
-本轮验证 Windows Cockpit Tools 1.6.3 的模型输入、完整指纹题和可测账号选择，停在发送前。已通过 MCP stdio 测试，以及模拟三轮、模型不支持、实际模型和账号不符时停止的回归测试。新版的一键真实请求由用户在面板点击「检测」启动。
-
-2026-12-21，v0.2.1 重排检测界面，将最匹配模型、置信度状态和样本数放在相邻列，并为选中账号显示解释。每道题结束后发布已收集样本的结果，后续轮次中断时继续显示已有候选。调整 Cockpit 结果页、记录页和新建测试的切换处理。以已有测试记录验证结果页到新表单的切换，未提交新请求。已验证一份样本仅排名、三份样本校准、轮次中断保留部分结果，以及最小窗口宽度下置信度列可见。
-2026-12-21，v0.3.0 新增 `detect_current_chat_model`。通过同一 Codex 对话中的三次工具续答采集数字序列，复用该对话选择的模型和提供方。服务端在内存中记录随机检测号与题号，校验轮次、隔离并发检测、接受相同参数的重传。会话采样共享上下文，只给库内候选排名和样本诊断；账号面板的独立样本评分继续使用原有校准。已有 Codex MCP 配置登记并启用原入口，新增工具随 MCP 服务进程启动发现。
-
-本轮使用合成样本经真实 MCP stdio 验证完整三轮、错配题号、重复传输和样本不足。账号面板的已有回归通过。
-
-2026-12-21，新增独立插件 `current-chat-fingerprint@model-fingerprint-local`。插件清单、MCP 服务及触发技能位于 `plugins/current_chat_fingerprint`，仓库插件库位于 `.agents/plugins/marketplace.json`。评分代码、参考库和第三方 SDK 汇入插件包内的 `runtime/`，原 Cockpit 入口作为兼容调用方。独立 Python 环境位于 `D:\Dev\current-chat-fingerprint-runtime`。现有 Codex 配置通过本地插件库安装并启用了插件。
-
-本轮用实际 Codex 插件列表和 app-server 验证其技能可发现、独立 MCP 可以初始化且只暴露当前对话检测工具。已从安装缓存完成合成样本的三轮评分，原 Cockpit MCP 和面板现有回归也通过。
-
-2026-12-23，独立插件 v0.2.0 在每次开始检测时检查上游清单，验证 SHA-256 与格式后原子写入缓存。本机缓存路径为 D:\Cache\current-chat-fingerprint\reference。每次检测固定一份参考库，联网或兼容性失败时按有效缓存、内置快照的优先级回退。评分结果记录版本和回退说明。Cockpit 兼容入口继续用内置库。
-
-实测下载上游 2026-12-22 快照。回归覆盖无变化复用、哈希不匹配、超时回退和并发轮次版本固定。
-
-2026-12-23，GitHub 仓库改名为 Deng919/codex-model-fingerprint。现有本地目录、工作分支和插件 ID 保留，Git origin 使用新地址。
-
-2026-12-23，独立插件 v0.3.0 输出会话来源。依精确线程 ID 只读查询请求模型和提供方。仅原生 OpenAI 路由且正在运行的宿主确认活跃会话时，才读取宿主公开的登录摘要并脱敏。API 网关与无法确认的情况不推断账号。保持指纹候选和请求模型独立。回归涵盖邮箱脱敏、API 路由、线程不匹配和完成结果字段。
+2026-12-23，独立版从 GitHub 原分支切出，默认页面以 Codex 插件的安装、使用和维护为入口。根目录的 Cockpit 文件仅从独立版移出，保留在兼容分支及原本机目录。已通过参考库更新与回退、会话元数据共 6 项回归，以及从插件清单启动独立 stdio MCP 的三轮采样测试。原本机目录的 4 项 Cockpit 面板回归也已通过。

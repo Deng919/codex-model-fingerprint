@@ -1,5 +1,0 @@
-httpx[socks]==0.29.0
-mcp==2.3.0
-numpy==2.5.5
-zstandard==0.26.0
-uiautomation==2.0.29
