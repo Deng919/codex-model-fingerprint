@@ -1,6 +1,6 @@
-# Cockpit 模型指纹检测
+# Codex 模型指纹检测
 
-Windows 独立面板，使用 Cockpit Tools 已登录的 Codex 账号发出 lm-detector 指纹题。面板收集回答并在本机评分。
+独立 Codex 插件，用 lm-detector 检测当前会话的模型指纹。仓库同时提供可选的 Windows 面板，用于批量检测 Cockpit Tools 中已登录的 Codex 账号。
 
 ## 独立的 Codex 插件
 
