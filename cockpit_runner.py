@@ -31,7 +31,7 @@ CLOSE = ("关闭", "Close")
 NEW_TEST = ("新建测试", "New test")
 START = ("开始测试", "Start test")
 PROMPT = ("提示词", "Prompt")
-MODEL = ("模型", "AI model")
+MODEL = ("模型", "AI model", "模型 模型", "AI model model")
 LIVE = ("running", "cancelling")
 SAFE_ID = re.compile(r"[a-zA-Z0-9_-]+")
 

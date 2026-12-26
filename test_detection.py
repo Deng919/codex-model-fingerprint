@@ -105,5 +105,8 @@ class DetectionTest(unittest.TestCase):
         self.assertEqual(confidence_text(runner.ResultRow(0, "模型不支持")), "未评分")
         self.assertEqual(confidence_text(runner.ResultRow(0, "正在检测 1/3")), "采样中")
 
+    def test_current_cockpit_model_field_alias_is_supported(self):
+        self.assertIn("模型 模型", runner.MODEL)
+
 if __name__ == "__main__":
     unittest.main()
